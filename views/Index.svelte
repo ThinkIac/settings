@@ -10,6 +10,7 @@
   let tabRequest = 0;
   let active = '';
   let openKeyTab = '';
+  let keyTabRequest = 0;
   let loading = true;
   let error = '';
   let surface = null;
@@ -20,6 +21,8 @@
   let keySurfaceState = {};
   let keySurfaceLoading = false;
   let keySurfaceError = '';
+  let requestedIntegration = '';
+  let integrationStatus = '';
 
   function readTheme() {
     try { theme = localStorage.getItem('agent:theme') === 'light' ? 'light' : 'dark'; } catch (_) {}
@@ -37,6 +40,8 @@
       tabs = data.tabs || [];
       keyTabs = data.keyTabs || [];
       sections = data.sections || [];
+      const requestedKeyTab = keyTabs.some((tab) => tab.id === requestedIntegration) ? requestedIntegration : '';
+      if (requestedKeyTab) await toggleKeyTab(requestedKeyTab);
       const nextActive = tabs.some((tab) => tab.id === active) ? active : tabs[0]?.id || '';
       if (nextActive !== active) await openTab(nextActive);
     } catch (cause) {
@@ -86,8 +91,9 @@
   }
 
   async function toggleKeyTab(id) {
+    const request = ++keyTabRequest;
     openKeyTab = openKeyTab === id ? '' : id;
-    keySurface = null; keySurfaceState = {}; keySurfaceError = '';
+    keySurface = null; keySurfaceState = {}; keySurfaceError = ''; keySurfaceLoading = false;
     const tab = keyTabs.find((entry) => entry.id === id);
     if (openKeyTab !== id || tab?.renderer !== 'schema') return;
     keySurfaceLoading = true;
@@ -95,13 +101,25 @@
       const response = await fetch(`/${tab.packageName}/system/view?tab=${encodeURIComponent(tab.id)}`);
       const data = await response.json();
       if (!response.ok || data.status >= 400) throw new Error(data.error || data.mensagem || 'Could not load integration settings.');
+      if (request !== keyTabRequest) return;
       keySurface = data.surface; keySurfaceState = data.state || {};
-    } catch (cause) { keySurfaceError = cause.message || 'Could not load integration settings.'; }
-    finally { keySurfaceLoading = false; }
+    } catch (cause) {
+      if (request === keyTabRequest) keySurfaceError = cause.message || 'Could not load integration settings.';
+    } finally {
+      if (request === keyTabRequest) keySurfaceLoading = false;
+    }
+  }
+
+  function keyIframeSrc(tab) {
+    const status = tab.id === requestedIntegration ? integrationStatus : '';
+    return `/view/${tab.packageName}/${tab.view}${status ? `?integration_status=${encodeURIComponent(status)}` : ''}`;
   }
 
   onMount(() => {
     readTheme();
+    const params = new URLSearchParams(window.location.search);
+    requestedIntegration = params.get('integration') || '';
+    integrationStatus = params.get('integration_status') || '';
     window.addEventListener('storage', syncTheme);
     load();
     return () => window.removeEventListener('storage', syncTheme);
@@ -110,7 +128,7 @@
 
 <main class="settings" data-theme={theme} aria-busy={loading}>
   {#if loading}
-    <div class="loading-state" role="status" aria-label="Carregando configurações"><span class="spinner"></span></div>
+    <div class="loading-state" role="status" aria-label="Loading settings"><span class="spinner"></span></div>
   {:else if error}
     <section class="state"><p>{error}</p><button on:click={load}>Try again</button></section>
   {:else if tabs.length === 0 && keyTabs.length === 0}
@@ -124,7 +142,7 @@
     {#if current}
       <section class="panel">
         {#if surfaceLoading}
-          <div class="loading-state" role="status" aria-label="Carregando seção"><span class="spinner"></span></div>
+          <div class="loading-state" role="status" aria-label="Loading settings section"><span class="spinner"></span></div>
         {:else if surfaceError}
           <p class="state error" role="alert">{surfaceError}</p>
         {:else if current.renderer === 'schema' && surface}
@@ -142,8 +160,8 @@
     {/if}
     {#if keyTabs.length}
       <section class="keys" aria-labelledby="integration-keys-title">
-        <h2 id="integration-keys-title">Integrações</h2>
-        <p>Configure provedores e use os recursos disponíveis em cada integração.</p>
+        <h2 id="integration-keys-title">Integrations</h2>
+        <p>Connect providers and access the features available in each integration.</p>
         <div class="key-accordions">
           {#each keyTabs as tab (tab.id)}
             <article class:open={openKeyTab === tab.id}>
@@ -159,10 +177,10 @@
               {#if openKeyTab === tab.id}
                 <div class="key-panel" id={`key-panel-${tab.id}`}>
                   {#if tab.renderer === 'schema'}
-                    {#if keySurfaceLoading}<div class="loading-state" role="status" aria-label="Carregando integração"><span class="spinner"></span></div>
+                    {#if keySurfaceLoading}<div class="loading-state" role="status" aria-label="Loading integration"><span class="spinner"></span></div>
                     {:else if keySurfaceError}<p class="state error" role="alert">{keySurfaceError}</p>
                     {:else if keySurface}<SystemSurface surface={keySurface} state={keySurfaceState} actionUrl={`/${tab.packageName}/system/action?tab=${encodeURIComponent(tab.id)}`} />{/if}
-                  {:else}<iframe title={tab.label} src={`/view/${tab.packageName}/${tab.view}`}></iframe>{/if}
+                  {:else}<iframe title={tab.label} src={keyIframeSrc(tab)}></iframe>{/if}
                 </div>
               {/if}
             </article>

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { listKeyTabs, listLegacySystemTabs, listSettingsTabs, normalizeSettingsTab } from '../lib/tabs.js';
+import { listKeyTabs, listLegacySystemTabs, listSettingsTabs, listSettingsSections, normalizeSettingsTab } from '../lib/tabs.js';
 
 const packagesRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
 
@@ -31,6 +31,12 @@ test('settings tabs reject unsafe view and schema declarations', () => {
   assert.equal(normalizeSettingsTab({ id: 'bad', view: 'Index', renderer: 'schema' }, 'test', 'Test'), null);
 });
 
+test('settings sections extend an existing tab without creating another tab', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'thinkiac-settings-'));
+  try { packageAt(root, 'privacy', { settingsSection: { id: 'privacy:default', tab: 'sessions', label: 'Privacy', renderer: 'schema', surface: 'privacy' } }); assert.deepEqual(listSettingsSections({ packagesDir: root }).map(item => item.tab), ['sessions']); }
+  finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('Settings renders declarative tabs with the shared UI schema renderer', async () => {
   const view = await readFile(new URL('../views/Index.svelte', import.meta.url), 'utf8');
   assert.match(view, /import SystemSurface from ['"]\.\.\/\.\.\/ui-schema\/views\/SystemSurface\.svelte['"]/);
@@ -39,15 +45,15 @@ test('Settings renders declarative tabs with the shared UI schema renderer', asy
   assert.match(view, /<SystemSurface \{surface\} state=\{surfaceState\} actionUrl=\{`\/\$\{current\.packageName\}\/system\/action\?tab=\$\{encodeURIComponent\(current\.id\)\}`\}/);
 });
 
-test('integrações formam uma seção independente com painéis expansíveis', async () => {
+test('integrations form an independent section with expandable panels', async () => {
   const view = await readFile(new URL('../views/Index.svelte', import.meta.url), 'utf8');
-  assert.match(view, /<h2 id="integration-keys-title">Integrações<\/h2>/);
+  assert.match(view, /<h2 id="integration-keys-title">Integrations<\/h2>/);
   assert.match(view, /let openKeyTab = ''/);
   assert.match(view, /function toggleKeyTab\(id\)/);
   assert.match(view, /openKeyTab = openKeyTab === id \? '' : id/);
   assert.match(view, /aria-expanded=\{openKeyTab === tab\.id\}/);
   assert.match(view, /\{#if openKeyTab === tab\.id\}/);
-  assert.match(view, /src=\{`\/view\/\$\{tab\.packageName\}\/\$\{tab\.view\}`\}/);
+  assert.match(view, /src=\{keyIframeSrc\(tab\)\}/);
 });
 
 test('Auth is settings-only and each administrative tab targets the shared schema surface', async () => {
@@ -56,10 +62,20 @@ test('Auth is settings-only and each administrative tab targets the shared schem
   assert.ok(manifest.settingsTab.every((tab) => tab.renderer === 'schema' && tab.surface === 'auth-administration'));
 });
 
-test('Specialists is settings-only and uses the declarative specialist surface', async () => {
+test('Especialistas abre uma view própria pelo menu de aplicativos', async () => {
   const manifest = JSON.parse(await readFile(path.join(packagesRoot, 'specialists', 'package.json'), 'utf8')).manifest;
+  assert.equal(listSettingsTabs()[0].id, 'specialist-activation');
+  assert.equal(manifest.settingsTab.view, 'Activation');
+  assert.deepEqual(manifest.menu, {
+    id: 'specialists', label: 'Especialistas', target: 'left', view: 'Index', order: 60,
+  });
+});
+
+test('Cloudflare is available only through the Integrations section', async () => {
+  const manifest = JSON.parse(await readFile(path.join(packagesRoot, 'cloudflare', 'package.json'), 'utf8')).manifest;
+  assert.equal(manifest.menu, undefined);
   assert.equal(manifest.launch, false);
-  assert.deepEqual(manifest.settingsTab, {
-    id: 'specialists', label: 'Especialistas', view: 'Index', renderer: 'schema', surface: 'specialists-catalog', order: 60,
+  assert.deepEqual(manifest.keysTab, {
+    id: 'integrations:cloudflare', label: 'Cloudflare', view: 'Index', renderer: 'schema', surface: 'cloudflare-integration', order: 10,
   });
 });
